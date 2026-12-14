@@ -4,7 +4,7 @@ import Image from "next/image";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowLeft, Heart, ListMusic, Maximize2, Pause, Play, Plus, Repeat, Repeat1, Shuffle, SkipBack, SkipForward, Volume2, X } from "lucide-react";
 import type { Track, Work } from "@/lib/types";
-import { works } from "@/lib/works";
+import { backupAudio, works } from "@/lib/works";
 
 type RepeatMode = "off" | "all" | "one";
 type PlaybackSource = "direct" | "random" | "queued";
@@ -73,6 +73,7 @@ function formatTime(seconds: number) {
 export function AudioProvider({ children }: { children: React.ReactNode }) {
   const audio = useRef<HTMLAudioElement | null>(null);
   const loadedSrc = useRef<string | null>(null);
+  const wantsPlayback = useRef(false);
   const queueList = useRef<HTMLOListElement | null>(null);
   const lastHardwareCommand = useRef<{ action: string; at: number } | null>(null);
   const library = useMemo(() => works.flatMap(tracksFor), []);
@@ -213,8 +214,16 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       setDuration(0);
     }
     element.volume = volume;
-    if (playing) void element.play().catch(() => setPlaying(false));
-    else element.pause();
+    wantsPlayback.current = playing;
+    if (playing) {
+      void element.play().catch((error: unknown) => {
+        const name = error instanceof DOMException ? error.name : "";
+        // A failed load of the site's own file is retried from the backup host below.
+        if (name === "AbortError") return;
+        if (name !== "NotAllowedError" && backupAudio(new URL(element.currentSrc || element.src, window.location.href).pathname)) return;
+        setPlaying(false);
+      });
+    } else element.pause();
   }, [current, playing, volume]);
 
   useEffect(() => {
@@ -236,6 +245,24 @@ export function AudioProvider({ children }: { children: React.ReactNode }) {
       element.removeEventListener("ended", ended);
     };
   }, [playNext]);
+
+  useEffect(() => {
+    const element = audio.current;
+    if (!element) return;
+    // If the site's own copy fails, try the same recording on Backblaze B2 once.
+    const tryBackup = () => {
+      const failed = new URL(element.currentSrc || element.src, window.location.href);
+      if (failed.origin !== window.location.origin) return;
+      const backup = backupAudio(failed.pathname);
+      if (!backup) return;
+      const resumeAt = element.currentTime;
+      element.src = backup;
+      if (resumeAt > 0) element.currentTime = resumeAt;
+      if (wantsPlayback.current) void element.play().catch(() => setPlaying(false));
+    };
+    element.addEventListener("error", tryBackup);
+    return () => element.removeEventListener("error", tryBackup);
+  }, []);
 
   useEffect(() => {
     if (!queueOpen || panel !== "movements" || !queueList.current) return;

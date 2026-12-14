@@ -1,15 +1,13 @@
 import type { Work } from "@/lib/types";
 
-// Backblaze B2 base URL for audio files
+// Recordings are served from the site itself (public/audio, deployed with the
+// site). Some networks, e.g. several carriers in Turkey, block backblazeb2.com,
+// so B2 is only a backup copy the player tries if the site's own file fails.
 const B2_AUDIO_BASE = 'https://f003.backblazeb2.com/file/composer-portfolio';
 
-// Helper to convert local audio path to a Backblaze B2 URL
-const b2Audio = (path?: string): string | undefined => {
-  if (!path) return undefined;
-  if (path.startsWith('http')) return path;
-  // Remove leading slash and convert to B2 path
-  const normalizedPath = path.replace(/^\//, '');
-  return `${B2_AUDIO_BASE}/${normalizedPath}`;
+export const backupAudio = (src: string): string | null => {
+  if (!src.startsWith('/audio/')) return null;
+  return `${B2_AUDIO_BASE}${src}`;
 };
 
 const worksData: Work[] = [
@@ -1034,17 +1032,7 @@ const worksData: Work[] = [
   },
 ];
 
-const applyB2Audio = (items: Work[]): Work[] =>
-  items.map(work => ({
-    ...work,
-    audioUrl: b2Audio(work.audioUrl),
-    movements: work.movements?.map(movement => ({
-      ...movement,
-      audioUrl: b2Audio(movement.audioUrl),
-    })),
-  }));
-
-export const works: Work[] = applyB2Audio(worksData);
+export const works: Work[] = worksData;
 
 // Helper functions
 export const getWorkById = (id: string): Work | undefined => {
